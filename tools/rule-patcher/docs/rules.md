@@ -35,7 +35,39 @@ Del 删除同 type/value 的全部变体（包括上游整数 attributes）。Ge
 Add 已存在、Del 不存在、PATCH category 不存在以及 NEW 与上游重名不会导致构建
 失败，而是写入结构化 warning。相同 identity 同时 Add/Del 属于输入冲突并失败。
 
-## CLI
+## 内核原生规则
+
+在 `main` 的 `rules/native/` 下按内核添加文件。主题名以小写字母或数字开头，
+其余字符允许小写字母、数字、`_`、`-` 和 `!`。单个文件最多 16 MiB。
+每个内核可单独添加主题。保留两个目录的 `.gitkeep`，避免删除最后一个文件后目录消失。
+
+| 源文件 | 内容 | 发布到 `native-rules` |
+| --- | --- | --- |
+| `mihomo/<topic>.list` | UTF-8 Classical 文本，每行一条匹配规则，如 `PROCESS-NAME-WILDCARD,*telegram*` | 原样复制到 `mihomo/<topic>.list` |
+| `sing-box/<topic>.json` | Headless Rule 源文件，如 `{"version":4,"rules":[{"process_name":"curl"}]}` | 编译到 `sing-box/<topic>.srs` |
+
+在仓库根目录运行以下命令，分别验证正式源文件和运行隔离自测。首次运行会按
+`toolchain.lock.yaml` 下载并校验 Linux amd64 内核，后续复用缓存。
+
+```sh
+go -C tools/rule-patcher run ./native
+NATIVE_INTEGRATION=1 go -C tools/rule-patcher test -count=1 ./native/...
+```
+
+Mihomo 校验会检查内联规则解析警告。sing-box 对编译结果执行反编译和配置加载检查。
+任一文件失败都会阻止本次发布。正式目录都为空时，自测仍在 CI 中执行，发布步骤跳过。
+首次有效发布后，工作流会将 `rules/native/README.md` 复制到 `native-rules` 分支根目录。
+两种内核的[订阅配置示例](../../../rules/native/README.md#订阅)与源文件一起维护。
+
+### 发布与恢复
+
+向 `main` 推送原生规则、构建工具或相关依赖的变更时，`Build and publish native rules`
+会先自测，再从正式目录构建完整快照。可从 Actions 选择 `main` 手动重试。
+相同内容跳过推送。删除某个主题后，下一次非空快照会移除对应产物。
+**删除全部主题时保留上次快照**，如需全量撤下，需另行处理发布分支。
+恢复历史规则时，在 `main` 还原所需源文件并重新发布。
+
+## GeoData CLI
 
 在 `tools/rule-patcher/` 下运行：
 

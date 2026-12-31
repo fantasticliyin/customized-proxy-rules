@@ -1,0 +1,44 @@
+name: Build and publish native rules
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "rules/native/**"
+      - "tools/rule-patcher/native/**"
+      - "tools/rule-patcher/internal/config/**"
+      - "tools/rule-patcher/internal/rulescsv/**"
+      - "tools/rule-patcher/internal/toolchain/**"
+      - "tools/rule-patcher/toolchain.lock.yaml"
+      - "tools/rule-patcher/go.mod"
+      - "tools/rule-patcher/go.sum"
+      - ".github/workflows/native-rules.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-rules
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: tools/rule-patcher/go.mod
+          cache-dependency-path: tools/rule-patcher/go.sum
+      - name: Test with locked cores and temporary Git remote
+        env:
+          NATIVE_INTEGRATION: "1"
+        run: go -C tools/rule-patcher test -count=1 ./native/...
+      - name: Build, validate and publish production rules
+        run: go -C tools/rule-patcher run ./native -publish-sha "$GITHUB_SHA"

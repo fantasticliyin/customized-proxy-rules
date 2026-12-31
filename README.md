@@ -4,7 +4,7 @@
 [`MetaCubeX/meta-rules-dat`](https://github.com/MetaCubeX/meta-rules-dat) 发布的
 V2Ray GeoData 生成同一版本的 Mihomo DAT、MetaDB 与 sing-box SRS。
 
-数据链固定为：上游 `geosite.dat` / `geoip.dat` → 语义 Patch → 最终 DAT →
+GeoData 构建流程为上游 `geosite.dat` / `geoip.dat` → 语义 Patch → 最终 DAT →
 `geoip.metadb` / 逐分类 sing-box JSON → SRS。MetaDB 与 SRS 都从 Patch 后 DAT
 派生；仓库不会复制或重新运行上游完整规则构建工程。
 
@@ -42,13 +42,24 @@ geox-url:
   mmdb: https://github.com/fantasticliyin/customized-proxy-rules/releases/latest/download/geoip.metadb
 ```
 
-`release` 分支仍只承载 SRS 快照，不包含 DAT 或 MetaDB。
+## 内核原生规则
+
+进程名、路径和端口等规则按内核独立维护。首次提交有效的正式规则后，工作流会
+创建 `native-rules` 分支。下表中的 `<topic>` 代表实际发布的主题名。
+
+| 内核 | main 源文件 | native-rules 订阅路径 |
+| --- | --- | --- |
+| Mihomo | `rules/native/mihomo/<topic>.list` | `mihomo/<topic>.list`（Classical text） |
+| sing-box | `rules/native/sing-box/<topic>.json` | `sing-box/<topic>.srs`（binary） |
+
+两个目录都为空时，工作流运行自测并跳过发布。若已有快照，订阅仍能获取上次
+发布的内容。参见[原生规则订阅和编写示例](rules/native/README.md)。
 
 ## 维护规则
 
-正式规则只放在 `rules/` 的四个目录。首版目录有意保持为空；语法与工具用法见
-[rule-patcher 文档](tools/rule-patcher/docs/rules.md)。示例和测试 fixture 不会进入
-公开规则。
+GeoData 的 CSV 存放在 `rules/geosite/` 和 `rules/geoip/` 下的 `new/` 与
+`patch/` 目录中。仅修改 `rules/native/` 时，工作流只构建原生规则。
+语法与工具用法见 [rule-patcher 文档](tools/rule-patcher/docs/rules.md)。
 
 自动任务在每小时第 17 分钟检查上游，也可手工指定上游 Release database ID。
 GitHub 可能延迟定时任务；公开仓库长时间无活动时 GitHub 也可能停用 schedule，

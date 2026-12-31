@@ -38,13 +38,32 @@ type cacheManifest struct {
 }
 
 func Prepare(ctx context.Context, lock config.Toolchain, cacheRoot string) (Paths, error) {
+	return prepare(ctx, lock, cacheRoot, true)
+}
+
+// PrepareCores reuses the locked binaries without resolving or building the
+// GeoData converter. A cores-only cache never replaces a full installation.
+func PrepareCores(ctx context.Context, lock config.Toolchain, cacheRoot string) (Paths, error) {
+	return prepare(ctx, lock, cacheRoot, false)
+}
+
+func prepare(ctx context.Context, lock config.Toolchain, cacheRoot string, withConverter bool) (Paths, error) {
 	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
 		return Paths{}, err
 	}
 	encoded, _ := json.Marshal(lock)
 	sum := sha256.Sum256(encoded)
 	root := filepath.Join(cacheRoot, hex.EncodeToString(sum[:16]))
-	paths := Paths{SingBox: filepath.Join(root, "sing-box"), Mihomo: filepath.Join(root, "mihomo"), Converter: filepath.Join(root, "meta-rules-converter")}
+	paths := Paths{SingBox: filepath.Join(root, "sing-box"), Mihomo: filepath.Join(root, "mihomo")}
+	if withConverter {
+		paths.Converter = filepath.Join(root, "meta-rules-converter")
+	} else {
+		if ready(paths, lock) {
+			return paths, nil
+		}
+		root += "-cores"
+		paths = Paths{SingBox: filepath.Join(root, "sing-box"), Mihomo: filepath.Join(root, "mihomo")}
+	}
 	if ready(paths, lock) {
 		return paths, nil
 	}
@@ -68,59 +87,21 @@ func Prepare(ctx context.Context, lock config.Toolchain, cacheRoot string) (Path
 	if err := gunzipExecutable(mihomoArchive, filepath.Join(stage, "mihomo")); err != nil {
 		return paths, err
 	}
-	listCmd := exec.CommandContext(ctx, "go", "list", "-m", "-json", lock.Converter.Module+"@"+lock.Converter.Version)
-	listOutput, err := listCmd.Output()
-	if err != nil {
-		return paths, fmt.Errorf("resolve converter provenance: %w", err)
-	}
-	var resolved struct {
-		Path    string `json:"Path"`
-		Version string `json:"Version"`
-		Origin  struct {
-			VCS  string `json:"VCS"`
-			URL  string `json:"URL"`
-			Hash string `json:"Hash"`
-		} `json:"Origin"`
-	}
-	if len(listOutput) > 1<<20 || json.Unmarshal(listOutput, &resolved) != nil || resolved.Path != lock.Converter.Module || resolved.Version != lock.Converter.Version || resolved.Origin.VCS != "git" || resolved.Origin.URL != "https://github.com/metacubex/meta-rules-converter" || resolved.Origin.Hash != lock.Converter.Commit {
-		return paths, fmt.Errorf("resolved converter module does not match locked full commit")
-	}
-	cmd := exec.CommandContext(ctx, "go", "install", lock.Converter.Module+"@"+lock.Converter.Version)
-	cmd.Env = append(os.Environ(), "GOBIN="+stage)
-	output, err := runCommand(cmd)
-	if err != nil {
-		return paths, fmt.Errorf("build converter %s: %w: %s", lock.Converter.Version, err, limit(output))
-	}
-	built := filepath.Join(stage, "meta-rules-converter")
-	if _, err := os.Stat(built); os.IsNotExist(err) {
-		fallback := filepath.Join(stage, "convert")
-		if _, e := os.Stat(fallback); e == nil {
-			built = fallback
-		} else {
-			return paths, fmt.Errorf("go install did not produce converter executable")
+	manifest := cacheManifest{Lock: lock}
+	if withConverter {
+		if err := installConverter(ctx, lock, stage); err != nil {
+			return paths, err
 		}
-	}
-	if err := os.Chmod(built, 0o755); err != nil {
-		return paths, err
-	}
-	if built != filepath.Join(stage, "meta-rules-converter") {
-		if err := os.Rename(built, filepath.Join(stage, "meta-rules-converter")); err != nil {
+		manifest.ConverterSHA, err = hashFile(filepath.Join(stage, "meta-rules-converter"))
+		if err != nil {
 			return paths, err
 		}
 	}
-	if err := verifyConverter(filepath.Join(stage, "meta-rules-converter"), lock); err != nil {
-		return paths, err
-	}
-	manifest := cacheManifest{Lock: lock}
 	manifest.SingBoxSHA, err = hashFile(filepath.Join(stage, "sing-box"))
 	if err != nil {
 		return paths, err
 	}
 	manifest.MihomoSHA, err = hashFile(filepath.Join(stage, "mihomo"))
-	if err != nil {
-		return paths, err
-	}
-	manifest.ConverterSHA, err = hashFile(filepath.Join(stage, "meta-rules-converter"))
 	if err != nil {
 		return paths, err
 	}
@@ -143,13 +124,51 @@ func Prepare(ctx context.Context, lock config.Toolchain, cacheRoot string) (Path
 	return paths, nil
 }
 
-func ready(paths Paths, lock config.Toolchain) bool {
-	for _, path := range []string{paths.SingBox, paths.Mihomo, paths.Converter} {
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-			return false
+func installConverter(ctx context.Context, lock config.Toolchain, stage string) error {
+	listCmd := exec.CommandContext(ctx, "go", "list", "-m", "-json", lock.Converter.Module+"@"+lock.Converter.Version)
+	listOutput, err := listCmd.Output()
+	if err != nil {
+		return fmt.Errorf("resolve converter provenance: %w", err)
+	}
+	var resolved struct {
+		Path    string `json:"Path"`
+		Version string `json:"Version"`
+		Origin  struct {
+			VCS  string `json:"VCS"`
+			URL  string `json:"URL"`
+			Hash string `json:"Hash"`
+		} `json:"Origin"`
+	}
+	if len(listOutput) > 1<<20 || json.Unmarshal(listOutput, &resolved) != nil || resolved.Path != lock.Converter.Module || resolved.Version != lock.Converter.Version || resolved.Origin.VCS != "git" || resolved.Origin.URL != "https://github.com/metacubex/meta-rules-converter" || resolved.Origin.Hash != lock.Converter.Commit {
+		return fmt.Errorf("resolved converter module does not match locked full commit")
+	}
+	cmd := exec.CommandContext(ctx, "go", "install", lock.Converter.Module+"@"+lock.Converter.Version)
+	cmd.Env = append(os.Environ(), "GOBIN="+stage)
+	output, err := runCommand(cmd)
+	if err != nil {
+		return fmt.Errorf("build converter %s: %w: %s", lock.Converter.Version, err, limit(output))
+	}
+	built := filepath.Join(stage, "meta-rules-converter")
+	if _, err := os.Stat(built); os.IsNotExist(err) {
+		fallback := filepath.Join(stage, "convert")
+		if _, e := os.Stat(fallback); e == nil {
+			built = fallback
+		} else {
+			return fmt.Errorf("go install did not produce converter executable")
 		}
 	}
+	if err := os.Chmod(built, 0o755); err != nil {
+		return err
+	}
+	if built != filepath.Join(stage, "meta-rules-converter") {
+		if err := os.Rename(built, filepath.Join(stage, "meta-rules-converter")); err != nil {
+			return err
+		}
+	}
+	return verifyConverter(filepath.Join(stage, "meta-rules-converter"), lock)
+}
+
+func ready(paths Paths, lock config.Toolchain) bool {
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(paths.SingBox), "provenance.json"))
 	if err != nil {
 		return false
@@ -158,14 +177,18 @@ func ready(paths Paths, lock config.Toolchain) bool {
 	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Lock != lock {
 		return false
 	}
-	checks := []struct{ path, want string }{{paths.SingBox, manifest.SingBoxSHA}, {paths.Mihomo, manifest.MihomoSHA}, {paths.Converter, manifest.ConverterSHA}}
-	for _, check := range checks {
-		got, err := hashFile(check.path)
-		if err != nil || got != check.want {
+	valid := func(path, want string) bool {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 			return false
 		}
+		got, err := hashFile(path)
+		return err == nil && got == want
 	}
-	return verifyConverter(paths.Converter, lock) == nil
+	if !valid(paths.SingBox, manifest.SingBoxSHA) || !valid(paths.Mihomo, manifest.MihomoSHA) {
+		return false
+	}
+	return paths.Converter == "" || (valid(paths.Converter, manifest.ConverterSHA) && verifyConverter(paths.Converter, lock) == nil)
 }
 func download(ctx context.Context, client *http.Client, rawURL, want, path string, max int64) error {
 	parsed, err := url.Parse(rawURL)

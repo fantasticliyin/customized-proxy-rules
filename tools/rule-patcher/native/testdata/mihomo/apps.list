@@ -1,0 +1,3 @@
+# Process wildcard and an exact process
+PROCESS-NAME-WILDCARD,*telegram*
+PROCESS-NAME,curl
