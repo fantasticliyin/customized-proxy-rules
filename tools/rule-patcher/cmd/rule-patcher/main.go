@@ -668,10 +668,21 @@ func releaseInputsHash(rulesDir, configPath, lockPath string) (string, error) {
 	canonicalRules := filepath.Join(repoRoot, "rules")
 	canonicalConfig := filepath.Join(repoRoot, "tools", "rule-patcher", "config.yaml")
 	canonicalLock := filepath.Join(repoRoot, "tools", "rule-patcher", "toolchain.lock.yaml")
+	info, err := os.Lstat(rulesDir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("expected rules directory: %s", rulesDir)
+	}
 	if samePath(rulesDir, canonicalRules) && samePath(configAbs, canonicalConfig) && samePath(lockPath, canonicalLock) {
 		return hashPublicationInputs(repoRoot)
 	}
-	rulesHash, err := artifact.HashTree(rulesDir)
+	paths, err := publicationFiles(rulesDir, "geosite", "geoip")
+	if err != nil {
+		return "", err
+	}
+	rulesHash, err := artifact.HashFiles(rulesDir, paths)
 	if err != nil {
 		return "", err
 	}
@@ -688,16 +699,10 @@ func releaseInputsHash(rulesDir, configPath, lockPath string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func hashPublicationInputs(repoRoot string) (string, error) {
-	paths := []string{
-		"tools/rule-patcher/config.yaml",
-		"tools/rule-patcher/toolchain.lock.yaml",
-		"tools/rule-patcher/go.mod",
-		"tools/rule-patcher/go.sum",
-		".github/workflows/release.yml",
-	}
-	for _, scope := range []string{"rules", "tools/rule-patcher/cmd", "tools/rule-patcher/internal"} {
-		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(scope)), func(path string, entry os.DirEntry, err error) error {
+func publicationFiles(root string, scopes ...string) ([]string, error) {
+	var paths []string
+	for _, scope := range scopes {
+		err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(scope)), func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -711,7 +716,7 @@ func hashPublicationInputs(repoRoot string) (string, error) {
 			if err != nil || !info.Mode().IsRegular() {
 				return fmt.Errorf("publication input is not a regular file: %s", path)
 			}
-			rel, err := filepath.Rel(repoRoot, path)
+			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
@@ -719,9 +724,24 @@ func hashPublicationInputs(repoRoot string) (string, error) {
 			return nil
 		})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
+	return paths, nil
+}
+
+func hashPublicationInputs(repoRoot string) (string, error) {
+	paths, err := publicationFiles(repoRoot, "rules/geosite", "rules/geoip", "tools/rule-patcher/cmd", "tools/rule-patcher/internal")
+	if err != nil {
+		return "", err
+	}
+	paths = append(paths,
+		"tools/rule-patcher/config.yaml",
+		"tools/rule-patcher/toolchain.lock.yaml",
+		"tools/rule-patcher/go.mod",
+		"tools/rule-patcher/go.sum",
+		".github/workflows/release.yml",
+	)
 	sort.Strings(paths)
 	h := sha256.New()
 	for _, rel := range paths {

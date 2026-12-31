@@ -11,7 +11,8 @@ on:
         type: string
   push:
     paths:
-      - "rules/**"
+      - "rules/geosite/**"
+      - "rules/geoip/**"
       - "tools/rule-patcher/config.yaml"
       - "tools/rule-patcher/toolchain.lock.yaml"
       - "tools/rule-patcher/cmd/**"
@@ -58,7 +59,8 @@ jobs:
           tag="u${release_id}-c${short_sha}"
 
           mapfile -d '' inputs < <(git ls-files -z -- \
-            rules \
+            rules/geosite \
+            rules/geoip \
             tools/rule-patcher/config.yaml \
             tools/rule-patcher/toolchain.lock.yaml \
             tools/rule-patcher/cmd \

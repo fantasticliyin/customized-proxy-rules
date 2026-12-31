@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,7 +57,8 @@ func TestWorkflowTriggerAndHashScopesStayAligned(t *testing.T) {
 	}
 	text := string(data)
 	pairs := [][2]string{
-		{`- "rules/**"`, "            rules \\\n"},
+		{`- "rules/geosite/**"`, "            rules/geosite \\\n"},
+		{`- "rules/geoip/**"`, "            rules/geoip \\\n"},
 		{`- "tools/rule-patcher/config.yaml"`, "            tools/rule-patcher/config.yaml \\\n"},
 		{`- "tools/rule-patcher/toolchain.lock.yaml"`, "            tools/rule-patcher/toolchain.lock.yaml \\\n"},
 		{`- "tools/rule-patcher/cmd/**"`, "            tools/rule-patcher/cmd \\\n"},
@@ -73,12 +75,86 @@ func TestWorkflowTriggerAndHashScopesStayAligned(t *testing.T) {
 	if strings.Contains(text, `- "tools/rule-patcher/docs/**"`) || strings.Contains(text, "            tools/rule-patcher/docs ") {
 		t.Fatal("docs unexpectedly participate in publication identity")
 	}
+	for _, excluded := range []string{`- "rules/**"`, "rules/native", "tools/rule-patcher/native"} {
+		if strings.Contains(text, excluded) {
+			t.Fatalf("GeoData workflow unexpectedly includes %q", excluded)
+		}
+	}
 	assetSequence := "publish/dist/geosite.dat publish/dist/geoip.dat publish/dist/geoip.metadb publish/dist/srs.tar.gz"
 	if strings.Count(text, assetSequence) != 2 {
 		t.Fatal("workflow upload and digest verification do not share the complete Release asset sequence")
 	}
 	if !strings.Contains(text, `.files["geoip.metadb"].sha256`) {
 		t.Fatal("Release notes do not report the MetaDB digest")
+	}
+}
+
+func TestGeoDataInputHashes(t *testing.T) {
+	root := t.TempDir()
+	command := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	command("git", "init", "--quiet")
+	const config = "tools/rule-patcher/config.yaml"
+	const lock = "tools/rule-patcher/toolchain.lock.yaml"
+	const workflow = ".github/workflows/release.yml"
+	const site = "rules/geosite/patch/category-ai-!cn.csv"
+	const ip = "rules/geoip/new/tailscale.csv"
+	const native = "rules/native/mihomo/games.list"
+	for _, path := range []string{config, lock, workflow, site, ip, native, "custom.yaml",
+		"tools/rule-patcher/cmd/rule-patcher/main.go", "tools/rule-patcher/internal/test.go",
+		"tools/rule-patcher/go.mod", "tools/rule-patcher/go.sum", "tools/rule-patcher/native/main.go"} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, full, path, 0o644)
+	}
+	command("git", "add", ".")
+
+	// Compare the workflow's actual tracked input set and checksum encoding with Go.
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", workflow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(data), "mapfile -d '' inputs")
+	end := strings.Index(string(data), "skip=false")
+	if start < 0 || end <= start {
+		t.Fatal("cannot locate workflow input hash")
+	}
+	script := "set -euo pipefail\n" + string(data[start:end]) + `echo "$release_inputs_hash"`
+	hashes := func() (string, string) {
+		t.Helper()
+		hash := func(cfg string) string {
+			t.Helper()
+			got, err := releaseInputsHash(filepath.Join(root, "rules"), filepath.Join(root, cfg), filepath.Join(root, lock))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		production := hash(config)
+		if want := command("bash", "-c", script); production != want {
+			t.Fatalf("Go hash %s differs from workflow %s", production, want)
+		}
+		return production, hash("custom.yaml")
+	}
+	before, customBefore := hashes()
+	for _, path := range []string{native, site, ip} {
+		mustWrite(t, filepath.Join(root, path), "updated", 0o644)
+		after, customAfter := hashes()
+		wantChange := path != native
+		if (after != before) != wantChange || (customAfter != customBefore) != wantChange {
+			t.Fatalf("unexpected hash impact of editing %s: production changed=%t, custom changed=%t", path, after != before, customAfter != customBefore)
+		}
+		before, customBefore = after, customAfter
 	}
 }
 
