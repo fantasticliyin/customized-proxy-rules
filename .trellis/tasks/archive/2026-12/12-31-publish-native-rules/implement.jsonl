@@ -1,0 +1,2 @@
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"复用已锁定内核及现有工具准备逻辑。"}
+{"file":".trellis/tasks/12-31-publish-native-rules/research/native-rules.md","reason":"锁定内核的正反例、校验陷阱与 GeoData 哈希调用链。"}
