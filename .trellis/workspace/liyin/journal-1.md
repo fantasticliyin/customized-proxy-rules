@@ -47,3 +47,29 @@ Changed the hourly GitHub Actions schedule to minute 53, synchronized active tas
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: 原生规则构建、校验和发布
+
+**Date**: 2026-12-31
+**Task**: 原生规则构建、校验和发布
+**Branch**: `main`
+
+### Summary
+
+隔离 GeoData 发布输入，新增 Mihomo 和 sing-box 独立工作流，正式规则存在时将 rules/native/README.md 同步至 native-rules 分支。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `25ebec0` | (see git log) |
+| `edaf9d8` | (see git log) |
+
+### Testing
+
+- [OK] 锁定内核和临时 Git 远端集成测试、订阅示例配置检查、vet、actionlint 通过。沙箱限制本地端口，两个既有 upstream 测试以临时内存 HTTP 传输验证。
+
+### Status
+
+[OK] **Completed**
